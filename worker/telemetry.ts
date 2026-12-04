@@ -1,6 +1,7 @@
 import { createAppHealthClient } from "@saas-maker/app-health";
 
 const INGEST_ENDPOINT = "https://ingest.sassmaker.com/v1/ingest";
+const EDGE_COUNTED_ROUTES = new Set(["/api/products", "/api/products/:id", "/products/:id", "/products/:id.md"]);
 
 // Route templates — telemetry must never leak raw path params (ids, slugs).
 function routeFor(pathname: string): string | null {
@@ -30,8 +31,16 @@ export function observeRequest(
   env: Env,
   ctx: ExecutionContext,
 ): void {
+  const url = new URL(request.url);
+  const route = routeFor(url.pathname);
+  // Cloudflare already counts public product reads, including cache hits.
+  if (
+    route && EDGE_COUNTED_ROUTES.has(route) &&
+    url.origin === "https://food.significanthobbies.com" &&
+    (request.method === "GET" || request.method === "HEAD") &&
+    response.ok
+  ) return;
   const key = "APP_HEALTH_INGEST_KEY" in env && typeof env.APP_HEALTH_INGEST_KEY === "string" ? env.APP_HEALTH_INGEST_KEY.trim() : "";
-  const route = routeFor(new URL(request.url).pathname);
   if (!key || !route) return;
   try {
     const client = createAppHealthClient({
